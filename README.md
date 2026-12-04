@@ -19,7 +19,7 @@ ChicFinder is an AI-powered fashion visual search system built for the Egyptian 
 
 ### 🧠 AI Visual Search
 
-- **FashionCLIP** (`patrickjohncyh/fashion-clip` by default) — swappable for a fine-tuned model via `CLIP_MODEL_PATH`, either a local checkpoint directory or a Hugging Face Hub repo ID
+- **FashionCLIP** (`patrickjohncyh/fashion-clip` by default) — swappable for a fine-tuned model via `CLIP_MODEL_PATH`, either a local checkpoint directory or a Hugging Face Hub repo ID (our fine-tune: [`NourAtef2115/chicfinder-clip`](https://huggingface.co/NourAtef2115/chicfinder-clip))
 - **512-dimensional** L2-normalized embeddings
 - **FAISS** `IndexFlatIP` cosine similarity search — local, no external vector DB required
 - **Deduplication filter** — multiple product angles indexed, only unique products returned per query
@@ -149,8 +149,8 @@ Fill in at least:
 OPENROUTER_API_KEY=your-openrouter-key
 OPENROUTER_MODEL=google/gemini-2.5-flash
 
-# Optional — use your own fine-tuned CLIP model instead of the default
-# CLIP_MODEL_PATH=your-username/your-fine-tuned-clip
+# Optional — use the ChicFinder fine-tuned CLIP model instead of the default
+# CLIP_MODEL_PATH=NourAtef2115/chicfinder-clip
 
 # Optional — only needed to enforce real auth in production
 FIREBASE_PROJECT_ID=your-firebase-project-id
