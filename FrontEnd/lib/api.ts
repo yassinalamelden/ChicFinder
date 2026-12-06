@@ -1,105 +1,92 @@
 /**
- * API client for ChicFinder backend.
- * All requests are authenticated with a Firebase ID token.
+ * API client for the ChicFinder backend.
+ *
+ * Requests go to same-origin /api/v1/* which next.config.ts rewrites to the
+ * FastAPI server, so this works unchanged on localhost, a LAN phone, or an
+ * emulator. Override with NEXT_PUBLIC_API_URL to call a backend directly.
  */
 
 import { auth } from "@/lib/firebase";
 import type {
-  SearchResponse,
+  FeedResponse,
+  MatchResponse,
+  ProductDetail,
+  ProductPage,
   Store,
-  StoreDetailResponse,
-  StoreItem,
 } from "@/types/api";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 
-async function getToken(): Promise<string> {
-  const user = auth.currentUser;
-  if (!user) throw new Error("Not authenticated");
-  return user.getIdToken();
-}
-
-async function authFetch(path: string, init?: RequestInit): Promise<Response> {
-  const token = await getToken();
-  return fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...init?.headers,
-    },
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Recommendation
-// ---------------------------------------------------------------------------
-
-export async function postRecommend(file: File): Promise<SearchResponse> {
-  const form = new FormData();
-  form.append("file", file);
-
-  const start = Date.now();
-  const res = await authFetch("/api/v1/recommend", {
-    method: "POST",
-    body: form,
-  });
-
-  if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new Error(detail?.detail ?? `HTTP ${res.status}`);
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
   }
-
-  const data = await res.json();
-
-  // Transform /recommend response shape into SearchResponse
-  const rawItems: Array<{ id: string; image_url?: string; brand?: string; price?: string | number; category?: string }> =
-    data.recommendations?.[0]?.recommendations ?? [];
-
-  const results: ChicFinderResult[] = rawItems.map((item) => {
-    const rawUrl = item.image_url ?? "";
-    const filename = rawUrl.replace(/\\/g, "/").split("/").pop() ?? "";
-    const price = typeof item.price === "number" ? item.price : parseFloat(item.price ?? "");
-
-    return {
-      image_id: item.id,
-      similarity_score: 1,
-      brand: item.brand,
-      price_egp: isNaN(price) ? undefined : price,
-      image_url: filename ? `${BASE_URL}/images/${filename}` : undefined,
-      availability_egypt: true,
-    };
-  });
-
-  return { results, processing_time_ms: Date.now() - start };
 }
 
-// ---------------------------------------------------------------------------
-// Stores (public — no auth token required)
-// ---------------------------------------------------------------------------
-
-export async function getStores(): Promise<Store[]> {
-  const res = await fetch(`${BASE_URL}/api/v1/stores`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<Store[]>;
+async function request<T>(path: string, init?: RequestInit & { authed?: boolean }): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.authed) {
+    const user = auth.currentUser;
+    if (!user) throw new ApiError("Please sign in again.", 401);
+    headers.set("Authorization", `Bearer ${await user.getIdToken()}`);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError("Can't reach ChicFinder. Is the API running on port 8000?", 0);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = typeof body?.detail === "string" ? body.detail : null;
+    const fallback =
+      res.status >= 500 && res.status < 600
+        ? "The server hit a problem. Check the API terminal."
+        : `Request failed (${res.status}).`;
+    throw new ApiError(detail ?? fallback, res.status);
+  }
+  return res.json() as Promise<T>;
 }
 
-export async function getStoreDetail(storeId: string): Promise<StoreDetailResponse> {
-  const res = await fetch(`${BASE_URL}/api/v1/stores/${storeId}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<StoreDetailResponse>;
+/** Absolute URL for a catalog image, optionally as a cached thumbnail. */
+export function imageUrl(path: string | null | undefined, width?: 240 | 480 | 800): string | undefined {
+  if (!path) return undefined;
+  const url = path.startsWith("http") ? path : `${BASE}${path}`;
+  return width ? `${url}?w=${width}` : url;
 }
 
-export async function getStoreItems(
-  storeId: string,
-  category?: string,
-  search?: string
-): Promise<StoreItem[]> {
-  const params = new URLSearchParams();
-  if (category) params.set("category", category);
-  if (search) params.set("search", search);
-  const qs = params.toString() ? `?${params}` : "";
+export function matchOutfit(photo: Blob, signal?: AbortSignal): Promise<MatchResponse> {
+  const form = new FormData();
+  form.append("file", photo, "outfit.jpg");
+  return request<MatchResponse>("/api/v1/match", { method: "POST", body: form, authed: true, signal });
+}
 
-  const res = await fetch(`${BASE_URL}/api/v1/stores/${storeId}/items${qs}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<StoreItem[]>;
+export function getFeed(limit = 12): Promise<FeedResponse> {
+  return request<FeedResponse>(`/api/v1/catalog/feed?limit=${limit}`);
+}
+
+export function getStores(): Promise<Store[]> {
+  return request<Store[]>("/api/v1/catalog/stores");
+}
+
+export function getStore(id: string): Promise<Store> {
+  return request<Store>(`/api/v1/catalog/stores/${encodeURIComponent(id)}`);
+}
+
+export function getProducts(params: {
+  store?: string;
+  category?: string;
+  q?: string;
+  offset?: number;
+  limit?: number;
+}): Promise<ProductPage> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "" && v !== null) qs.set(k, String(v));
+  }
+  return request<ProductPage>(`/api/v1/catalog/products?${qs}`);
+}
+
+export function getProduct(id: string): Promise<ProductDetail> {
+  return request<ProductDetail>(`/api/v1/catalog/products/${encodeURIComponent(id)}`);
 }
