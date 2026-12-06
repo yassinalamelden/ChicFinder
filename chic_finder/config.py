@@ -30,6 +30,10 @@ class Config:
     # FAISS index artifact paths (overridable so ECS can point them at the EFS mount)
     FAISS_INDEX_PATH: str = field(default_factory=lambda: os.getenv("FAISS_INDEX_PATH", "data/embeddings.index"))
     FAISS_MAPPING_PATH: str = field(default_factory=lambda: os.getenv("FAISS_MAPPING_PATH", "data/index_to_image_id.json"))
+
+    # Local catalog (metadata.json + data/train|validation images) used by the mobile app API
+    CATALOG_DATA_DIR: str = field(default_factory=lambda: os.getenv("CATALOG_DATA_DIR", "data"))
+    THUMBNAIL_CACHE_DIR: str = field(default_factory=lambda: os.getenv("THUMBNAIL_CACHE_DIR", "data/.thumbs"))
     
     # Model Paths
     SEGMENTER_MODEL_PATH: str = field(default_factory=lambda: os.getenv("SEGMENTER_MODEL_PATH", "models/segmenter_vit_b.pth"))

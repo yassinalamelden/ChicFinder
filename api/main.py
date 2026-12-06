@@ -7,6 +7,7 @@ FastAPI application entry point.
 from contextlib import asynccontextmanager
 import json
 import logging
+import threading
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -17,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from api.routes import recommend, health, stores, search
+from api.routes import recommend, health, stores, search, catalog
 from api.middleware.logging import LoggingMiddleware
 from chic_finder.config import settings
 
@@ -92,6 +93,23 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("stores.json not found at project root")
 
+    # Warm the local catalog + FashionCLIP + zero-shot tagger in the background
+    # so the server answers immediately and the first /match isn't slow.
+    def _prewarm() -> None:
+        try:
+            from chic_finder.catalog import get_catalog
+            from ai_engine.embeddings.vector_store import FAISSVectorStore
+            from ai_engine.embeddings.zero_shot import ZeroShotTagger
+
+            get_catalog()
+            FAISSVectorStore.get_instance()
+            ZeroShotTagger.get_instance()
+            logger.info("Local catalog, FAISS index and tagger pre-warmed.")
+        except Exception as exc:
+            logger.warning("Pre-warm failed (endpoints will retry lazily): %s", exc)
+
+    threading.Thread(target=_prewarm, name="prewarm", daemon=True).start()
+
     yield  # application runs here
 
     from chic_finder.db import close_pool
@@ -108,6 +126,12 @@ app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    # Local dev from a phone or emulator on the LAN (any port). The web app
+    # normally goes through the Next.js rewrite, so this is only a fallback.
+    allow_origin_regex=(
+        None if settings.APP_ENV == "production"
+        else r"^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -120,6 +144,7 @@ app.include_router(recommend.router, prefix=settings.API_V1_STR, tags=["recommen
 app.include_router(health.router,    prefix=settings.API_V1_STR, tags=["health"])
 app.include_router(stores.router,    prefix=settings.API_V1_STR, tags=["stores"])
 app.include_router(search.router,    prefix=settings.API_V1_STR, tags=["search"])
+app.include_router(catalog.router,   prefix=settings.API_V1_STR, tags=["catalog"])
 
 # ---------------------------------------------------------------------------
 # Static file mounts (directories must exist before mounting)
